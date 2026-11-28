@@ -64,6 +64,10 @@ Run a process and display output in the pile buffer:
 
 The output appears in collapsible sections with status indicators showing whether the command succeeded (exit code 0) or failed.
 
+[[file:images/pile-buffer.png]]
+
+The =*pile*= buffer with sample command output in the =modus-operandi= theme; the =git fetch= section is collapsed.
+
 * Customization
 
 The package provides a =pile= customization group:

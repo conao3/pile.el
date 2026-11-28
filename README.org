@@ -84,6 +84,8 @@ M-x customize-group RET pile RET
 ** Face Customization
 
 - =pile-section-heading= - Inherits from =magit-section-heading= by default
+- =pile-process-ok= - Exit code 0; inherits from =success= by default
+- =pile-process-ng= - Non-zero exit code and =run=; inherits from =error= by default
 
 * Contributing
 

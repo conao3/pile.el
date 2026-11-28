@@ -44,6 +44,16 @@
   "Face for section headings."
   :group 'pile)
 
+(defface pile-process-ok
+  `((t (:inherit success)))
+  "Face for zero exit-status."
+  :group 'pile)
+
+(defface pile-process-ng
+  `((t (:inherit error)))
+  "Face for non-zero exit-status."
+  :group 'pile)
+
 
 ;;; functions
 
@@ -76,7 +86,7 @@ See `magit-process-insert-section'."
         (magit-insert-section (process)
           (insert (propertize
                    (format "%3s " "run")
-                   'font-lock-face 'magit-process-ng))
+                   'font-lock-face 'pile-process-ng))
           (insert (propertize (file-name-nondirectory program)
                               'font-lock-face 'pile-section-heading) " ")
           (insert (propertize (mapconcat #'shell-quote-argument args " ")
@@ -240,7 +250,7 @@ See `magit-call-process'."
                            (format "%3d " code)
                            'magit-section section
                            'font-lock-face
-                           (if (= code 0) 'magit-process-ok 'magit-process-ng)))
+                           (if (= code 0) 'pile-process-ok 'pile-process-ng)))
                   (delete-region (- (point) 4) (- (point) 8))))))))
        'merge))))
 

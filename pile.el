@@ -29,6 +29,7 @@
 ;;; Code:
 
 (require 'subr-x)
+(require 'ansi-color)
 (require 'esh-mode)
 (require 'magit-section)
 (require 'async-await)
@@ -100,7 +101,23 @@ See `magit-process-insert-section'."
   (set (make-local-variable 'eshell-last-input-end) (point-marker))
   (set (make-local-variable 'eshell-last-output-start) (point-marker))
   (set (make-local-variable 'eshell-last-output-end) (point-marker))
-  (set (make-local-variable 'eshell-last-output-block-begin) (point)))
+  (set (make-local-variable 'eshell-last-output-block-begin) (point))
+  (setq ansi-color-context-region nil))
+
+(defun pile--save-eshell-state (proc)
+  "Save output state of `current-buffer' to PROC."
+  (process-put proc 'eshell-state
+               (list eshell-last-output-start
+                     eshell-last-output-end
+                     ansi-color-context-region)))
+
+(defun pile--restore-eshell-state (proc)
+  "Restore output state of `current-buffer' from PROC."
+  (pcase-let ((`(,start ,end ,context) (process-get proc 'eshell-state)))
+    (setq eshell-last-output-start start)
+    (setq eshell-last-output-end end)
+    (setq eshell-last-output-block-begin (marker-position end))
+    (setq ansi-color-context-region context)))
 
 (defun pile--promise-make-process-with-handler (command &optional handler merge-stderr)
   "Return promise to make new asynchronous COMMAND.
@@ -178,6 +195,7 @@ This is done after all necessary filtering has been done."
     (if (and string oprocbuf (buffer-name oprocbuf))
         (let (opoint obeg oend)
           (with-current-buffer oprocbuf
+            (pile--restore-eshell-state proc)
             (setq opoint (point))
             (setq obeg (point-min))
             (setq oend (point-max))
@@ -206,7 +224,8 @@ This is done after all necessary filtering has been done."
               (force-mode-line-update))
             (narrow-to-region obeg oend)
             (goto-char opoint)
-            (eshell-run-output-filters))))))
+            (eshell-run-output-filters)
+            (pile--save-eshell-state proc))))))
 
 (defvar pile-process nil)
 
@@ -228,6 +247,7 @@ See `magit-call-process'."
          (setq pile-process proc)
          (oset section value proc)
          (process-put proc 'section section)
+         (pile--save-eshell-state proc)
          (set-process-filter
           proc
           (lambda (proc string)

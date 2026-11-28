@@ -95,6 +95,27 @@ list of (OUTPUT-LINE . COLORED)."
      (and (facep 'pile-process-ng) t)
      t)))
 
+(cort-deftest pile/output
+  '((:equal
+     (pile-tests--outputs '("sh" "-c" "echo a1; echo a2"))
+     '(("a1" "a2")))
+    (:equal
+     (pile-tests--outputs '("echo" "a") '("echo" "b"))
+     '(("a") ("b")))
+    (:equal
+     (pile-tests--outputs
+      '("sh" "-c" "echo a1; sleep 0.3; echo a2; sleep 0.3; echo a3")
+      '("sh" "-c" "sleep 0.15; echo b1; sleep 0.3; echo b2")
+      '("sh" "-c" "echo c1; sleep 0.2; echo c2; exit 1"))
+     '(("a1" "a2" "a3") ("b1" "b2") ("c1" "c2")))
+    (:equal
+     (pile-tests--run
+      '("sh" "-c" "printf '\\033[31ma1\\n'; sleep 0.4")
+      '("sh" "-c" "sleep 0.2; echo b1"))
+     '(("0" pile-process-ok (("a1" . t)))
+       ("0" pile-process-ok (("b1" . nil)))))))
+
+
 ;; (provide 'pile-tests)
 
 ;; Local Variables:

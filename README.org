@@ -1,9 +1,14 @@
-#+title: pile.el
 #+author: conao3
 
-[[https://github.com/conao3/pile.el/blob/master/LICENSE][https://img.shields.io/github/license/conao3/pile.el.svg?style=flat-square]]
-[[https://github.com/conao3/pile.el/releases][https://img.shields.io/github/tag/conao3/pile.el.svg?style=flat-square]]
-[[https://github.com/conao3/pile.el/actions][https://github.com/conao3/pile.el/workflows/Main%20workflow/badge.svg]]
+#+html: <p align="center"><img src="docs/assets/banner.png" alt="pile.el: Show process output in collapsible sections inside Emacs" width="880"></p>
+
+#+html: <p align="center"><strong>Show process output in collapsible sections inside Emacs</strong></p>
+
+#+html: <p align="center"><a href="https://github.com/conao3/pile.el/actions/workflows/test.yml"><img src="https://github.com/conao3/pile.el/actions/workflows/test.yml/badge.svg?branch=master" alt="CI"></a> <a href="https://elispore.conao3.com/?q=repo:conao3/pile.el"><img src="https://img.shields.io/static/v1?label=elispore&message=pile.el&color=c96442" alt="Elispore"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/pile.el" alt="License"></a> <a href="pile.el"><img src="https://img.shields.io/badge/Emacs-28.1%2B-7F5AB6" alt="Emacs 28.1+"></a> <a href="https://github.com/conao3/pile.el/stargazers"><img src="https://img.shields.io/github/stars/conao3/pile.el?style=flat" alt="GitHub stars"></a></p>
+
+#+html: <p align="center"><a href="#installation">Install</a> | <a href="#usage">Usage</a> | <a href="#customization">Customization</a> | <a href="#license">License</a></p>
+
+#+html: <h1>pile.el</h1>
 
 * Overview
 

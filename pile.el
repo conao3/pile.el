@@ -201,7 +201,9 @@ This is done after all necessary filtering has been done."
             (setq oend (point-max))
             (let ((buffer-read-only nil)
                   (nchars (length string))
-                  (ostart nil))
+                  (ostart nil)
+                  (context-marker (cadr ansi-color-context-region))
+                  (context-position nil))
               (widen)
               (goto-char eshell-last-output-end)
               (setq ostart (point))
@@ -211,11 +213,15 @@ This is done after all necessary filtering has been done."
                   (setq obeg (+ obeg nchars)))
               (if (<= (point) oend)
                   (setq oend (+ oend nchars)))
+              (when context-marker
+                (setq context-position (marker-position context-marker)))
               ;; Let the ansi-color overlay hooks run.
               (let ((inhibit-modification-hooks nil))
                 (insert-before-markers
                  (propertize string 'magit-section
                              (process-get proc 'section))))
+              (when context-position
+                (set-marker context-marker context-position))
               (if (= (point) eshell-last-input-end)
                   (set-marker eshell-last-input-end
                               (- eshell-last-input-end nchars)))

@@ -113,7 +113,17 @@ list of (OUTPUT-LINE . COLORED)."
       '("sh" "-c" "printf '\\033[31ma1\\n'; sleep 0.4")
       '("sh" "-c" "sleep 0.2; echo b1"))
      '(("0" pile-process-ok (("a1" . t)))
-       ("0" pile-process-ok (("b1" . nil)))))))
+       ("0" pile-process-ok (("b1" . nil)))))
+    (:equal
+     (pile-tests--run
+      '("sh" "-c" "printf '\\033[31ma1\\n'; sleep 0.3; printf 'a2\\033[0m\\n'; sleep 0.3; echo a3"))
+     '(("0" pile-process-ok (("a1" . t) ("a2" . t) ("a3" . nil)))))
+    (:equal
+     (pile-tests--run
+      '("sh" "-c" "printf '\\033[31ma1\\n'; sleep 0.3; printf 'a2\\n'; sleep 0.3; printf '\\033[0ma3\\n'")
+      '("sh" "-c" "sleep 0.15; echo b1; sleep 0.3; echo b2"))
+     '(("0" pile-process-ok (("a1" . t) ("a2" . t) ("a3" . nil)))
+       ("0" pile-process-ok (("b1" . nil) ("b2" . nil)))))))
 
 
 ;; (provide 'pile-tests)

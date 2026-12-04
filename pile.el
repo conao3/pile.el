@@ -1,4 +1,4 @@
-;;; pile.el --- Pile information using magit-section  -*- lexical-binding: t; -*-
+;;; pile.el --- Show command output in sections  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2020  Naoya Yamashita
 
@@ -23,14 +23,15 @@
 
 ;;; Commentary:
 
-;; Pile information using magit-section.
+;; Use M-x pile-buffer to open the display.  Pass a list containing a
+;; program and its arguments to `pile-make-process' to start a command.
 
 
 ;;; Code:
 
 (require 'subr-x)
 (require 'ansi-color)
-(require 'esh-mode)
+(require 'comint)
 (require 'magit-section)
 (require 'async-await)
 
@@ -47,12 +48,12 @@
 
 (defface pile-process-ok
   `((t (:inherit success)))
-  "Face for zero exit-status."
+  "Face for a successful process."
   :group 'pile)
 
 (defface pile-process-ng
   `((t (:inherit error)))
-  "Face for non-zero exit-status."
+  "Face for a failed or running process."
   :group 'pile)
 
 
@@ -62,8 +63,7 @@
   "Root magit-section in the current buffer.")
 
 (defun pile-buffer (&optional nodisplay)
-  "Return pile buffer and display if not NODISPLAY.
-See `magit-process-buffer'."
+  "Return the pile buffer and display it unless NODISPLAY is non-nil."
   (interactive)
   (with-current-buffer (get-buffer-create "*pile*")
     (unless pile-root-section
@@ -75,214 +75,194 @@ See `magit-process-buffer'."
       (switch-to-buffer-other-window (current-buffer)))
     (current-buffer)))
 
-(defun pile--insert-section (command)
-  "Insert new section for COMMAND.
-See `magit-process-insert-section'."
-  (let ((inhibit-read-only t)
-        (program (car command))
-        (args (cdr command)))
-    (with-current-buffer (pile-buffer 'nodisplay)
+(defun pile--insert-section (command directory)
+  "Insert a section for COMMAND from DIRECTORY in the pile buffer."
+  (save-excursion
+    (save-restriction
+      (widen)
       (goto-char (point-max))
-      (let ((magit-insert-section--parent pile-root-section))
-        (magit-insert-section (process)
-          (insert (propertize
-                   (format "%3s " "run")
-                   'font-lock-face 'pile-process-ng))
-          (insert (propertize (file-name-nondirectory program)
-                              'font-lock-face 'pile-section-heading) " ")
-          (insert (propertize (mapconcat #'shell-quote-argument args " ")
-                              'font-lock-face 'pile-section-heading))
-          (magit-insert-heading)
-          (insert "\n\n\n"))))))
+      (let* ((inhibit-read-only t)
+             (magit-insert-section--parent pile-root-section)
+             (section
+              (magit-insert-section (process (cons command directory))
+                (magit-insert-heading
+                 (propertize "run " 'font-lock-face 'pile-process-ng)
+                 (propertize
+                  (mapconcat #'shell-quote-argument
+                             (cons (file-name-nondirectory (car command))
+                                   (cdr command))
+                             " ")
+                  'font-lock-face 'pile-section-heading))
+                (insert "\n\n\n"))))
+        (set-marker (oref pile-root-section end) (point))
+        section))))
 
-(defun pile--prepare-eshell-marker ()
-  "Prepare eshel marker for `current-buffer', `point'."
-  (set (make-local-variable 'eshell-last-input-start) (point-marker))
-  (set (make-local-variable 'eshell-last-input-end) (point-marker))
-  (set (make-local-variable 'eshell-last-output-start) (point-marker))
-  (set (make-local-variable 'eshell-last-output-end) (point-marker))
-  (set (make-local-variable 'eshell-last-output-block-begin) (point))
-  (setq ansi-color-context-region nil))
+(defvar pile-process nil
+  "Most recently started pile process.")
 
-(defun pile--save-eshell-state (proc)
-  "Save output state of `current-buffer' to PROC."
-  (process-put proc 'eshell-state
-               (list eshell-last-output-start
-                     eshell-last-output-end
-                     ansi-color-context-region)))
+(defun pile--output-filter (proc string)
+  "Append STRING to the output section for PROC."
+  (process-put proc 'pile-output
+               (cons string (process-get proc 'pile-output)))
+  (let ((output-end (process-mark proc)))
+    (when-let* ((buf (marker-buffer output-end)))
+      (with-current-buffer buf
+        (let* ((section (process-get proc 'pile-section))
+               (ansi-color-context (process-get proc 'pile-ansi-context))
+               (output (ansi-color-apply string)))
+          (process-put proc 'pile-ansi-context ansi-color-context)
+          (unless (string-empty-p output)
+            (let ((inhibit-read-only t)
+                  (followers
+                   (unless (magit-section-hidden section)
+                     (seq-filter
+                      (lambda (window)
+                        (= (window-point window) output-end))
+                      (get-buffer-window-list buf nil t)))))
+              (save-excursion
+                (save-restriction
+                  (widen)
+                  (goto-char output-end)
+                  (let ((start (point)))
+                    (insert (propertize output 'magit-section section))
+                    (set-marker output-end (point))
+                    (comint-carriage-motion start output-end))))
+              (dolist (window followers)
+                (set-window-point window output-end)))))))))
 
-(defun pile--restore-eshell-state (proc)
-  "Restore output state of `current-buffer' from PROC."
-  (pcase-let ((`(,start ,end ,context) (process-get proc 'eshell-state)))
-    (setq eshell-last-output-start start)
-    (setq eshell-last-output-end end)
-    (setq eshell-last-output-block-begin (marker-position end))
-    (setq ansi-color-context-region context)))
+(defun pile--set-status (section status face &optional output-end)
+  "Display STATUS with FACE in SECTION and trim space at OUTPUT-END."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (let ((inhibit-read-only t)
+            (start (marker-position (oref section start))))
+        (when (and output-end (eq (char-before output-end) ?\n))
+          (goto-char (oref section end))
+          (delete-char -1))
+        (goto-char (+ start 4))
+        (let ((properties (text-properties-at start)))
+          (insert (apply #'propertize (format "%3s " status) properties))
+          (put-text-property (+ start 4) (point) 'font-lock-face face))
+        (delete-region start (+ start 4))))))
 
-(defun pile--promise-make-process-with-handler (command &optional handler merge-stderr)
-  "Return promise to make new asynchronous COMMAND.
+(defun pile--process-sentinel (proc event)
+  "Finalize the section and settle the promise for PROC on EVENT."
+  (when (memq (process-status proc) '(exit signal failed closed))
+    (let* ((output-end (process-mark proc))
+           (success (and (eq (process-status proc) 'exit)
+                         (zerop (process-exit-status proc))))
+           (stdout (apply #'concat (nreverse (process-get proc 'pile-output))))
+           (settle (process-get proc (if success 'pile-resolve 'pile-reject))))
+      (process-put proc 'pile-output nil)
+      (process-put proc 'pile-resolve nil)
+      (process-put proc 'pile-reject nil)
+      (process-put proc 'pile-ansi-context nil)
+      (when settle
+        (unwind-protect
+            (when-let* ((buf (marker-buffer output-end)))
+              (with-current-buffer buf
+                (pile--set-status (process-get proc 'pile-section)
+                                  (process-exit-status proc)
+                                  (if success 'pile-process-ok 'pile-process-ng)
+                                  output-end)))
+          (set-marker output-end nil)
+          (funcall settle (if success (list stdout nil)
+                            (list event stdout nil))))))))
 
-Arguments:
-  - PROGRAM is shell commands list of string.
-  - HANDLER is function, called with process object after program is invoked.
-  - MERGE-STDERR is boolean, whether merge stdout and stderr
+(defun pile--command-at-point ()
+  "Return the process in the section at point or signal a user error."
+  (let* ((section (magit-current-section))
+         (proc (and section (oref section value))))
+    (unless (processp proc)
+      (user-error "No process at point"))
+    proc))
 
-Resolve:
-  - A list like as (stdout stderr) when process finish with exitcode 0.
-    stdout and stderr are string.
+(defun pile-rerun ()
+  "Run the command at point again in its original directory."
+  (interactive)
+  (let* ((section (magit-current-section))
+         (value (and section (oref section value))))
+    (pcase value
+      ((pred processp)
+       (when (process-live-p value)
+         (user-error "Process is still running"))
+       (let ((default-directory (process-get value 'pile-directory)))
+         (pile-make-process (process-command value))))
+      (`(,command . ,directory)
+       (let ((default-directory directory))
+         (pile-make-process command)))
+      (_ (user-error "No command at point")))
+    (let* ((section (car (last (oref pile-root-section children))))
+           (start (oref section start)))
+      (when (<= (point-min) start (point-max))
+        (goto-char start)))))
 
-Reject:
-  - A list like as (event stdout stderr) when process doesn't finish exitcode 0.
-    event, stdout and stderr are string.
-    The event is documented at https://www.gnu.org/software/emacs/manual/html_node/elisp/Sentinels.html"
-  (promise-new
-   (lambda (resolve reject)
-     (let* ((program (car command))
-            (stdout (generate-new-buffer (concat "*" program "-stdout*")))
-            (stderr (unless merge-stderr
-                      (generate-new-buffer (concat "*" program "-stderr*"))))
-            (stderr-pipe (unless merge-stderr
-                           (make-pipe-process
-                            :name (concat "*" program "-stderr-pipe*")
-                            :noquery t
-                            ;; use :filter instead of :buffer, to get rid of "Process Finished" lines
-                            :filter (lambda (_ output)
-                                      (with-current-buffer stderr
-                                        (insert output))))))
-            (cleanup (lambda ()
-                       (kill-buffer stdout)
-                       (unless merge-stderr
-                         (delete-process stderr-pipe)
-                         (kill-buffer stderr)))))
-       (condition-case err
-           (let ((proc (if merge-stderr
-                           (make-process :name program
-                                         :buffer stdout
-                                         :command command)
-                         (make-process :name program
-                                       :buffer stdout
-                                       :command command
-                                       :stderr stderr-pipe))))
-             (set-process-sentinel
-              proc
-              (lambda (_process event)
-                (unwind-protect
-                    (let ((stdout-str (with-current-buffer stdout
-                                        (buffer-string)))
-                          (stderr-str (unless merge-stderr
-                                        (with-current-buffer stderr
-                                          (buffer-string)))))
-                      (if (string= event "finished\n")
-                          (funcall resolve (list stdout-str stderr-str))
-                        (funcall reject (list event stdout-str stderr-str))))
-                  (funcall cleanup))))
-             (when handler
-               (funcall handler proc)))
-         (error (funcall cleanup)
-                (signal (car err) (cdr err))))))))
+(defun pile-interrupt ()
+  "Interrupt the running process at point."
+  (interactive)
+  (let ((proc (pile--command-at-point)))
+    (unless (process-live-p proc)
+      (user-error "Process is no longer running"))
+    (interrupt-process proc)))
 
-(defun pile--output-filter (buf proc string)
-  "Send the output to BUF from PROC (STRING) to the interactive display.
-This is done after all necessary filtering has been done."
-  (let ((oprocbuf buf)
-        (inhibit-read-only t)
-        (inhibit-point-motion-hooks t)
-        (inhibit-modification-hooks t))
-    (let ((functions eshell-preoutput-filter-functions))
-      (while (and functions string)
-        (setq string (funcall (car functions) string))
-        (setq functions (cdr functions))))
-    (if (and string oprocbuf (buffer-name oprocbuf))
-        (let (opoint obeg oend)
-          (with-current-buffer oprocbuf
-            (pile--restore-eshell-state proc)
-            (setq opoint (point))
-            (setq obeg (point-min))
-            (setq oend (point-max))
-            (let ((buffer-read-only nil)
-                  (nchars (length string))
-                  (ostart nil)
-                  (context-marker (cadr ansi-color-context-region))
-                  (context-position nil))
-              (widen)
-              (goto-char eshell-last-output-end)
-              (setq ostart (point))
-              (if (<= (point) opoint)
-                  (setq opoint (+ opoint nchars)))
-              (if (< (point) obeg)
-                  (setq obeg (+ obeg nchars)))
-              (if (<= (point) oend)
-                  (setq oend (+ oend nchars)))
-              (when context-marker
-                (setq context-position (marker-position context-marker)))
-              ;; Let the ansi-color overlay hooks run.
-              (let ((inhibit-modification-hooks nil))
-                (insert-before-markers
-                 (propertize string 'magit-section
-                             (process-get proc 'section))))
-              (when context-position
-                (set-marker context-marker context-position))
-              (if (= (point) eshell-last-input-end)
-                  (set-marker eshell-last-input-end
-                              (- eshell-last-input-end nchars)))
-              (set-marker eshell-last-output-start ostart)
-              (set-marker eshell-last-output-end (point))
-              (force-mode-line-update))
-            (narrow-to-region obeg oend)
-            (goto-char opoint)
-            (eshell-run-output-filters)
-            (pile--save-eshell-state proc))))))
-
-(defvar pile-process nil)
-
-
-;;; main
+(defun pile--delete-processes ()
+  "Delete running pile processes when leaving the buffer."
+  (dolist (proc (process-list))
+    (when (and (eq (process-buffer proc) (current-buffer))
+               (process-get proc 'pile-section))
+      (delete-process proc))))
 
 (defun pile-make-process (command)
-  "Run COMMAND and output.
-See `magit-call-process'."
-  (let* ((section (pile--insert-section command))
-         (ptr (oref section end))
-         (buf (marker-buffer ptr)))
-    (with-current-buffer buf
-      (goto-char (- ptr 2))
-      (pile--prepare-eshell-marker)
-      (pile--promise-make-process-with-handler
-       command
-       (lambda (proc)
-         (setq pile-process proc)
-         (oset section value proc)
-         (process-put proc 'section section)
-         (pile--save-eshell-state proc)
-         (set-process-filter
-          proc
-          (lambda (proc string)
-            (pile--output-filter buf proc string)))
-         (let ((sentinel (process-sentinel proc)))
-           (set-process-sentinel
-            proc
-            (lambda (proc event)
-              (funcall sentinel proc event)
-              (with-current-buffer buf
-                (let ((inhibit-read-only t)
-                      (code (process-exit-status proc)))
-                  (goto-char (oref section end))
-                  (when (and (= ?\n (char-before (point)))
-                             (= ?\n (char-before (- (point) 1)))
-                             (= ?\n (char-before (- (point) 2))))
-                    (delete-char -1))
-                  (goto-char (+ (oref section start) 4))
-                  (insert (propertize
-                           (format "%3d " code)
-                           'magit-section section
-                           'font-lock-face
-                           (if (= code 0) 'pile-process-ok 'pile-process-ng)))
-                  (delete-region (- (point) 4) (- (point) 8))))))))
-       'merge))))
+  "Run COMMAND asynchronously and show its output in the pile buffer.
+COMMAND is a list of a program and its arguments.  Return a promise
+that resolves to (OUTPUT nil) on success.
+On failure, reject with (EVENT OUTPUT nil).  Merge standard error into
+OUTPUT.  Reject with the error data if the process cannot be started."
+  (let ((buf (pile-buffer t))
+        (directory default-directory))
+    (promise-new
+     (lambda (resolve reject)
+       (let ((section (with-current-buffer buf (pile--insert-section command directory))))
+         (condition-case err
+             (let ((proc (make-process
+                          :name (car command)
+                          :buffer buf
+                          :command command
+                          :noquery t
+                          :filter #'pile--output-filter
+                          :sentinel #'pile--process-sentinel)))
+               (set-marker (process-mark proc) (- (oref section end) 2) buf)
+               (oset section value proc)
+               (setq pile-process proc)
+               (process-put proc 'pile-section section)
+               (process-put proc 'pile-directory directory)
+               (process-put proc 'pile-resolve resolve)
+               (process-put proc 'pile-reject reject))
+           (error
+            (with-current-buffer buf
+              (pile--set-status section "err" 'pile-process-ng)
+              (save-excursion
+                (save-restriction
+                  (widen)
+                  (let ((inhibit-read-only t))
+                    (goto-char (- (oref section end) 2))
+                    (insert (propertize (error-message-string err)
+                                        'magit-section section))))))
+            (funcall reject err))))))))
+
+(defvar pile-section-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "g") #'pile-rerun)
+    (define-key map (kbd "k") #'pile-interrupt)
+    map)
+  "Keymap for the pile buffer.")
 
 (define-derived-mode pile-section-mode magit-section-mode "Pile"
-  "Major-mode for pile buffer."
-  :group 'pile)
+  "Major mode for the pile buffer."
+  :group 'pile
+  (add-hook 'kill-buffer-hook #'pile--delete-processes nil t)
+  (add-hook 'change-major-mode-hook #'pile--delete-processes nil t))
 
 (provide 'pile)
 

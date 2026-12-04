@@ -6,4 +6,6 @@
 (package-file "pile.el")
 
 (development
- (depends-on "cort"))
+ (depends-on "cort")
+ (depends-on "package-lint")
+ (depends-on "transient" "0.13"))

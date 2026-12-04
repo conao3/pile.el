@@ -19,7 +19,7 @@ pile.el provides a structured way to display process output in Emacs using magit
 - Display process output in collapsible magit-section format
 - Exit code visualization with color-coded status
 - Asynchronous process execution with async-await
-- Eshell output filter integration for proper ANSI handling
+- ANSI colors with separate color state per process
 - Clean, organized buffer management
 
 * Requirements
@@ -67,7 +67,13 @@ Run a process and display output in the pile buffer:
 (pile-make-process '("ls" "-la"))
 #+end_src
 
-The output appears in collapsible sections with status indicators showing whether the command succeeded (exit code 0) or failed.
+Each command gets a collapsible section. Its heading shows =run= while the process is active, its exit status when finished, or =err= when it cannot start. Any startup error appears in the section body.
+
+- =TAB= toggles the section at point.
+- =g= reruns the command at point in its original directory and opens a new section.
+- =k= sends an interrupt to the running process at point.
+
+When point is at the end of a visible command's output, it follows new output. Move point away from the end to read earlier output as the command runs. Killing the pile buffer stops its running processes.
 
 [[file:images/pile-buffer.png]]
 
@@ -93,7 +99,7 @@ Contributions are welcome. Please open an issue or submit a pull request on GitH
 
 ** Development Setup
 
-Install Cask for running tests:
+Install Cask for building, linting, and running tests:
 
 #+begin_src shell
 # Using Homebrew
@@ -107,7 +113,7 @@ export PATH="$HOME/.cask/bin:$PATH"
 ** Running Tests
 
 #+begin_src shell
-make test
+make build lint test
 #+end_src
 
 * License

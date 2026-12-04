@@ -55,7 +55,7 @@ help:
 build: $(ELS:%.el=%.elc)
 lint: .cask
 	cask exec $(EMACS) -Q --batch -l package-lint \
-		--eval '(setq package-user-dir (expand-file-name (format ".cask/%s/elpa" emacs-version)) package-lint-batch-fail-on-warnings t)' \
+		--eval '(setq package-user-dir (expand-file-name (format ".cask/%d.%d/elpa" emacs-major-version emacs-minor-version)) package-lint-batch-fail-on-warnings t)' \
 		-f package-lint-batch-and-exit $(ELS)
 	cask exec $(EMACS) -Q --batch -l checkdoc \
 		--eval '(cl-letf (((symbol-function (quote checkdoc-show-diagnostics)) (function ignore))) (checkdoc-file "$(ELS)") (when checkdoc-pending-errors (kill-emacs 1)))'

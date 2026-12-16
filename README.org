@@ -72,6 +72,10 @@ Each command gets a collapsible section. Its heading shows =run= while the proce
 - =TAB= toggles the section at point.
 - =g= reruns the command at point in its original directory and opens a new section.
 - =k= sends an interrupt to the running process at point.
+- =w= copies the full command and its arguments as shell-quoted text. It does not change directories or run anything.
+- =C-c C-l= clears finished sections, including commands that failed to start, without interrupting running commands.
+
+Pass a nonempty list of strings to =pile-make-process=; the first string is the program. An invalid list rejects the promise without adding a section. The heading shows line breaks in arguments as escape sequences so it stays on one line; execution and copying still use the original arguments.
 
 When point is at the end of a visible command's output, it follows new output. Move point away from the end to read earlier output as the command runs. Killing the pile buffer stops its running processes.
 

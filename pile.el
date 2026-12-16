@@ -30,6 +30,7 @@
 ;;; Code:
 
 (require 'subr-x)
+(require 'seq)
 (require 'ansi-color)
 (require 'comint)
 (require 'magit-section)
@@ -75,6 +76,12 @@
       (switch-to-buffer-other-window (current-buffer)))
     (current-buffer)))
 
+(defun pile--heading-argument (argument)
+  "Quote ARGUMENT for a single-line section heading."
+  (replace-regexp-in-string
+   "[\n\r]" (lambda (match) (if (equal match "\n") "\\n" "\\r"))
+   (shell-quote-argument argument) t t))
+
 (defun pile--insert-section (command directory)
   "Insert a section for COMMAND from DIRECTORY in the pile buffer."
   (save-excursion
@@ -88,7 +95,7 @@
                 (magit-insert-heading
                  (propertize "run " 'font-lock-face 'pile-process-ng)
                  (propertize
-                  (mapconcat #'shell-quote-argument
+                  (mapconcat #'pile--heading-argument
                              (cons (file-name-nondirectory (car command))
                                    (cdr command))
                              " ")
@@ -170,41 +177,77 @@
           (funcall settle (if success (list stdout nil)
                             (list event stdout nil))))))))
 
-(defun pile--command-at-point ()
-  "Return the process in the section at point or signal a user error."
-  (let* ((section (magit-current-section))
-         (proc (and section (oref section value))))
-    (unless (processp proc)
-      (user-error "No process at point"))
-    proc))
+(defun pile--section-at-point ()
+  "Return a command section at point, or signal a user error."
+  (let ((section (magit-current-section)))
+    (unless (and section pile-root-section
+                 (eq (oref section parent) pile-root-section))
+      (user-error "No command at point"))
+    section))
+
+(defun pile--invocation (section)
+  "Return the original (COMMAND . DIRECTORY) for SECTION."
+  (let ((value (oref section value)))
+    (if (processp value)
+        (or (process-get value 'pile-invocation)
+            (cons (process-command value) (process-get value 'pile-directory)))
+      value)))
 
 (defun pile-rerun ()
   "Run the command at point again in its original directory."
   (interactive)
-  (let* ((section (magit-current-section))
-         (value (and section (oref section value))))
-    (pcase value
-      ((pred processp)
-       (when (process-live-p value)
-         (user-error "Process is still running"))
-       (let ((default-directory (process-get value 'pile-directory)))
-         (pile-make-process (process-command value))))
-      (`(,command . ,directory)
-       (let ((default-directory directory))
-         (pile-make-process command)))
-      (_ (user-error "No command at point")))
-    (let* ((section (car (last (oref pile-root-section children))))
-           (start (oref section start)))
+  (let* ((section (pile--section-at-point))
+         (value (oref section value))
+         (invocation (pile--invocation section)))
+    (when (and (processp value) (process-live-p value))
+      (user-error "Process is still running"))
+    (let ((default-directory (cdr invocation)))
+      (pile-make-process (car invocation)))
+    (let* ((new-section (car (last (oref pile-root-section children))))
+           (start (oref new-section start)))
       (when (<= (point-min) start (point-max))
         (goto-char start)))))
 
 (defun pile-interrupt ()
   "Interrupt the running process at point."
   (interactive)
-  (let ((proc (pile--command-at-point)))
+  (let ((proc (oref (pile--section-at-point) value)))
+    (unless (processp proc)
+      (user-error "No process at point"))
     (unless (process-live-p proc)
       (user-error "Process is no longer running"))
     (interrupt-process proc)))
+
+(defun pile-copy-command ()
+  "Copy the command at point as shell-quoted text to the kill ring."
+  (interactive)
+  (let ((command (car (pile--invocation (pile--section-at-point)))))
+    (kill-new (mapconcat #'shell-quote-argument command " "))
+    (when (called-interactively-p 'interactive)
+      (message "Copied command"))))
+
+(defun pile-clear-finished ()
+  "Remove finished commands from the pile buffer and return their count.
+Keep commands whose process output or status may still be updated."
+  (interactive)
+  (unless pile-root-section
+    (user-error "Not in the pile buffer"))
+  (let ((inhibit-read-only t)
+        (removed 0)
+        remaining)
+    (save-restriction
+      (widen)
+      (dolist (section (oref pile-root-section children))
+        (let ((value (oref section value)))
+          (if (and (processp value) (marker-buffer (process-mark value)))
+              (push section remaining)
+            (delete-region (oref section start) (oref section end))
+            (setq removed (1+ removed)))))
+      (oset pile-root-section children (nreverse remaining)))
+    (when (called-interactively-p 'interactive)
+      (message "Cleared %d finished command%s" removed
+               (if (= removed 1) "" "s")))
+    removed))
 
 (defun pile--delete-processes ()
   "Delete running pile processes when leaving the buffer."
@@ -213,48 +256,71 @@
                (process-get proc 'pile-section))
       (delete-process proc))))
 
+(defun pile--valid-command-p (command)
+  "Return non-nil when COMMAND is a valid program and argument list."
+  (and (consp command)
+       (proper-list-p command)
+       (stringp (car command))
+       (not (string-empty-p (car command)))
+       (seq-every-p (lambda (arg)
+                     (and (stringp arg) (not (string-search "\0" arg))))
+                   command)))
+
+(defun pile--start-process (command directory resolve reject)
+  "Start COMMAND from DIRECTORY, then RESOLVE or REJECT its promise."
+  (let* ((buf (pile-buffer t))
+         (default-directory directory)
+         (section (with-current-buffer buf (pile--insert-section command directory))))
+    (condition-case err
+        (let ((proc (make-process
+                     :name (car command)
+                     :buffer buf
+                     :command command
+                     :noquery t
+                     :filter #'pile--output-filter
+                     :sentinel #'pile--process-sentinel)))
+          (set-marker (process-mark proc) (- (oref section end) 2) buf)
+          (process-put proc 'pile-invocation (oref section value))
+          (oset section value proc)
+          (setq pile-process proc)
+          (process-put proc 'pile-section section)
+          (process-put proc 'pile-directory directory)
+          (process-put proc 'pile-resolve resolve)
+          (process-put proc 'pile-reject reject))
+      (error
+       (with-current-buffer buf
+         (pile--set-status section "err" 'pile-process-ng)
+         (save-excursion
+           (save-restriction
+             (widen)
+             (let ((inhibit-read-only t))
+               (goto-char (- (oref section end) 2))
+               (insert (propertize (error-message-string err)
+                                   'magit-section section))))))
+       (funcall reject err)))))
+
 (defun pile-make-process (command)
   "Run COMMAND asynchronously and show its output in the pile buffer.
 COMMAND is a list of a program and its arguments.  Return a promise
 that resolves to (OUTPUT nil) on success.
 On failure, reject with (EVENT OUTPUT nil).  Merge standard error into
-OUTPUT.  Reject with the error data if the process cannot be started."
-  (let ((buf (pile-buffer t))
-        (directory default-directory))
+OUTPUT.  Reject with error data if COMMAND is invalid or cannot start.
+An invalid COMMAND does not create a section."
+  (let ((directory default-directory))
     (promise-new
      (lambda (resolve reject)
-       (let ((section (with-current-buffer buf (pile--insert-section command directory))))
-         (condition-case err
-             (let ((proc (make-process
-                          :name (car command)
-                          :buffer buf
-                          :command command
-                          :noquery t
-                          :filter #'pile--output-filter
-                          :sentinel #'pile--process-sentinel)))
-               (set-marker (process-mark proc) (- (oref section end) 2) buf)
-               (oset section value proc)
-               (setq pile-process proc)
-               (process-put proc 'pile-section section)
-               (process-put proc 'pile-directory directory)
-               (process-put proc 'pile-resolve resolve)
-               (process-put proc 'pile-reject reject))
-           (error
-            (with-current-buffer buf
-              (pile--set-status section "err" 'pile-process-ng)
-              (save-excursion
-                (save-restriction
-                  (widen)
-                  (let ((inhibit-read-only t))
-                    (goto-char (- (oref section end) 2))
-                    (insert (propertize (error-message-string err)
-                                        'magit-section section))))))
-            (funcall reject err))))))))
+       (if (pile--valid-command-p command)
+           (pile--start-process (mapcar #'substring-no-properties command)
+                                directory resolve reject)
+         (funcall reject
+                  (list 'wrong-type-argument 'pile--valid-command-p command)))))))
 
 (defvar pile-section-mode-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "g") #'pile-rerun)
     (define-key map (kbd "k") #'pile-interrupt)
+    (define-key map (kbd "w") #'pile-copy-command)
+    (define-key map (kbd "C-c C-l") #'pile-clear-finished)
     map)
   "Keymap for the pile buffer.")
 

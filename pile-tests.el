@@ -246,6 +246,120 @@ list of (OUTPUT-LINE . COLORED)."
     (:equal (pile-tests--promise-output) '(("ok" nil) t ("diagnostic" nil)))))
 
 
+(defun pile-tests--invalid-commands ()
+  "Return rejection types for malformed commands without creating a buffer."
+  (let* ((circular (list "echo"))
+         (commands (list nil "" '("" "arg") '("echo" . "arg")
+                         '("echo" 42) '("echo" "contains\0nul") circular))
+         (old-process pile-process)
+         reasons)
+    (setcdr circular circular)
+    (dolist (command commands)
+      (promise-then (pile-make-process command) nil
+                    (lambda (reason) (push (car reason) reasons))))
+    (pile-tests--wait (lambda () (= (length reasons) (length commands))))
+    (list reasons (get-buffer "*pile*") (eq pile-process old-process))))
+
+(defun pile-tests--copy-command ()
+  "Check a one-line heading and copy an exact command from its section."
+  (let ((buf (pile-buffer t))
+        (command (list (executable-find "printf") "%s|%s|%s"
+                       "line\nbreak" "" "a '$b'"))
+        (kill-ring nil)
+        (interprogram-cut-function nil)
+        (interprogram-paste-function nil)
+        result)
+    (unwind-protect
+        (progn
+          (promise-then (pile-make-process command)
+                        (lambda (value) (setq result value)))
+          (pile-tests--wait (lambda () result))
+          (with-current-buffer buf
+            (let ((section (car (oref pile-root-section children))))
+              (goto-char (oref section start))
+              (call-interactively (key-binding (kbd "w")))
+              (let ((copied (current-kill 0))
+                    (heading (buffer-substring-no-properties
+                              (point) (oref section content))))
+                (list (count-lines (point) (oref section content))
+                      (and (string-search "\\n" heading) t)
+                      (string-prefix-p (shell-quote-argument (car command)) copied)
+                      (equal (shell-command-to-string copied) (car result))
+                      result)))))
+      (kill-buffer buf))))
+
+(defun pile-tests--clear-finished ()
+  "Check that clearing finished sections keeps live output and permits reuse."
+  (let ((buf (pile-buffer t))
+        (process-connection-type nil)
+        first second prev tail rejected)
+    (unwind-protect
+        (with-current-buffer buf
+          (pile-make-process '("sh" "-c" "printf 'discard first\n'"))
+          (setq prev pile-process)
+          (pile-make-process '("cat"))
+          (setq first pile-process)
+          (promise-then (pile-make-process '("pile-tests-nonexistent"))
+                        nil (lambda (reason) (setq rejected reason)))
+          (pile-make-process '("cat"))
+          (setq second pile-process)
+          (pile-make-process '("sh" "-c" "printf 'discard last\n'; exit 7"))
+          (setq tail pile-process)
+          (pile-tests--wait
+           (lambda ()
+             (and rejected
+                  (not (marker-buffer (process-mark prev)))
+                  (not (marker-buffer (process-mark tail))))))
+          (let* ((before (oref pile-root-section children))
+                 (first-section (process-get first 'pile-section))
+                 (second-section (process-get second 'pile-section)))
+            (goto-char (oref (car before) start))
+            (magit-section-hide (car before))
+            (call-interactively (key-binding (kbd "C-c C-l")))
+            (unless (and (equal (oref pile-root-section children)
+                                (list first-section second-section))
+                         (eq (magit-section-at (oref first-section start))
+                             first-section)
+                         (eq (magit-section-at (oref second-section start))
+                             second-section)
+                         (not (string-search "discard" (buffer-string)))
+                         (not (string-search "nonexistent" (buffer-string))))
+              (error "Cleanup corrupted or left a finished section"))
+            (process-send-string first "first active\n")
+            (process-send-string second "second active\n")
+            (process-send-eof first)
+            (process-send-eof second)
+            (pile-tests--wait
+             (lambda ()
+               (and (not (marker-buffer (process-mark first)))
+                    (not (marker-buffer (process-mark second))))))
+            (let ((outputs (mapcar #'pile-tests--output
+                                   (oref pile-root-section children)))
+                  (removed (pile-clear-finished)))
+              (unless (and (eq (point-min) (point-max))
+                           (null (oref pile-root-section children)))
+                (error "The pile buffer was not empty after cleanup"))
+              (pile-make-process '("sh" "-c" "printf 'reused\n'"))
+              (pile-tests--wait
+               (lambda () (not (marker-buffer (process-mark pile-process)))))
+              (list outputs removed
+                    (pile-tests--output (car (oref pile-root-section children)))))))
+      (kill-buffer buf))))
+
+(cort-deftest pile/invalid-command
+  '((:equal (pile-tests--invalid-commands)
+     '((wrong-type-argument wrong-type-argument wrong-type-argument
+        wrong-type-argument wrong-type-argument wrong-type-argument
+        wrong-type-argument)
+       nil t))))
+
+(cort-deftest pile/section-actions
+  '((:equal (pile-tests--copy-command)
+     '(1 t t t ("line\nbreak||a '$b'" nil)))
+    (:equal (pile-tests--clear-finished)
+     '(((("first active" . nil)) (("second active" . nil)))
+       2 (("reused" . nil))))))
+
 ;; Local Variables:
 ;; indent-tabs-mode: nil
 ;; End:

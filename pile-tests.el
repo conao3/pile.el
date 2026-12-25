@@ -353,12 +353,58 @@ list of (OUTPUT-LINE . COLORED)."
         wrong-type-argument)
        nil t))))
 
+(defun pile-tests--buffer-state ()
+  "Check root section bounds, marker cleanup, and reinitialization."
+  (let ((buf (pile-buffer t)))
+    (unwind-protect
+        (with-current-buffer buf
+          (pile-make-process '("sh" "-c" "printf 'first\\n'"))
+          (pile-tests--wait
+           (lambda () (not (marker-buffer (process-mark pile-process)))))
+          (let* ((first (car (oref pile-root-section children)))
+                 (bounds-before
+                  (list (= (oref pile-root-section start) (point-min))
+                        (= (oref pile-root-section end) (point-max))))
+                 (up-point
+                  (progn
+                    (goto-char (point-min))
+                    (magit-section-up)
+                    (= (point) (point-min))))
+                 (detached
+                  (progn
+                    (pile-clear-finished)
+                    (list (marker-buffer (oref first start))
+                          (marker-buffer (oref first content))
+                          (marker-buffer (oref first end))))))
+            (pile-make-process '("sh" "-c" "printf 'stale\\n'"))
+            (pile-tests--wait
+             (lambda () (not (marker-buffer (process-mark pile-process)))))
+            (let ((bounds-reused
+                   (= (oref pile-root-section start) (point-min))))
+              (fundamental-mode)
+              (goto-char 5)
+              (narrow-to-region 1 5)
+              (pile-make-process '("sh" "-c" "printf 'fresh\\n'"))
+              (pile-tests--wait
+               (lambda () (not (marker-buffer (process-mark pile-process)))))
+              (let ((reinit-ok
+                     (and (not (string-search "stale" (buffer-string)))
+                          (= (length (oref pile-root-section children)) 1)
+                          (= (oref pile-root-section start) (point-min))
+                          (= (pile-clear-finished) 1)
+                          (= (point-min) (point-max)))))
+                (list bounds-before up-point detached bounds-reused reinit-ok)))))
+      (when (buffer-live-p buf)
+        (kill-buffer buf)))))
+
 (cort-deftest pile/section-actions
   '((:equal (pile-tests--copy-command)
      '(1 t t t ("line\nbreak||a '$b'" nil)))
     (:equal (pile-tests--clear-finished)
      '(((("first active" . nil)) (("second active" . nil)))
-       2 (("reused" . nil))))))
+       2 (("reused" . nil))))
+    (:equal (pile-tests--buffer-state)
+     '((t t) t (nil nil nil) t t))))
 
 ;; Local Variables:
 ;; indent-tabs-mode: nil

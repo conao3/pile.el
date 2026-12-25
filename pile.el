@@ -70,8 +70,12 @@
     (unless pile-root-section
       (pile-section-mode)
       (let ((inhibit-read-only t))
+        (widen)
+        (erase-buffer)
         (setq pile-root-section
-              (magit-insert-section (pilebuf)))))
+              (magit-insert-section (pilebuf)))
+        (when (markerp (oref pile-root-section start))
+          (set-marker-insertion-type (oref pile-root-section start) nil))))
     (unless nodisplay
       (switch-to-buffer-other-window (current-buffer)))
     (current-buffer)))
@@ -242,6 +246,11 @@ Keep commands whose process output or status may still be updated."
           (if (and (processp value) (marker-buffer (process-mark value)))
               (push section remaining)
             (delete-region (oref section start) (oref section end))
+            (dolist (marker (list (oref section start)
+                                  (oref section content)
+                                  (oref section end)))
+              (when (markerp marker)
+                (set-marker marker nil)))
             (setq removed (1+ removed)))))
       (oset pile-root-section children (nreverse remaining)))
     (when (called-interactively-p 'interactive)

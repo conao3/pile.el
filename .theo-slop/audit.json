@@ -1,0 +1,30 @@
+{
+  "base": "f736877472fcee5f3ed73e658997c6f29c674a25",
+  "stage": "audit only",
+  "reviewed_in_full": ["pile.el", "pile-tests.el", "Cask", "Makefile", "git-hooks/pre-commit"],
+  "findings": [
+    {
+      "id": "S1",
+      "category": "slow fixed sleeps",
+      "location": "pile-tests.el:107-124",
+      "evidence": "Four sequential cases impose 0.60 + 0.40 + 0.60 + 0.60 seconds of concurrent child delays on the critical path.",
+      "verify": "Preserve real process routing and ANSI state checks under deterministic interleaving."
+    },
+    {
+      "id": "S2",
+      "category": "duplicated polling",
+      "location": "pile-tests.el:37-46,128-134",
+      "evidence": "Both loops use 10 second deadlines and 50 ms event waits. Only pile-tests--wait raises an explicit timeout.",
+      "verify": "Check deadline placement and failure diagnostics with an unfinished process."
+    },
+    {
+      "id": "S3",
+      "category": "legacy fallback",
+      "location": "pile.el:192-198,292-296",
+      "evidence": "Every successful launch stores pile-invocation before publishing the process. Only the missing-invocation fallback reads pile-directory.",
+      "verify": "Check live buffers retained across package reloads before considering removal."
+    }
+  ],
+  "no_confirmed_findings": ["unfailable tests", "redundant wrappers", "comments repeating code", "runtime bugs"],
+  "excluded": "pile-tests.el:169 runs a child for interruption and buffer cleanup."
+}

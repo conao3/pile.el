@@ -1,0 +1,86 @@
+{
+  "base": "f736877472fcee5f3ed73e658997c6f29c674a25",
+  "platform": "Codex Cloud Debian 13 x86_64",
+  "emacs": "30.1 -Q --batch, JIT disabled",
+  "dependencies": [
+    "ansi-20251118.230",
+    "async-await-20220827.437",
+    "compat-31.1.0.0",
+    "cond-let-20261001.1537",
+    "cort-20261225.728",
+    "iter2-20250209.1516",
+    "llama-20261001.1538",
+    "magit-section-20261107.2107",
+    "promise-20210307.727",
+    "transient-0.13.9"
+  ],
+  "command": "/tmp/pile26859/emacs -L /tmp/pile26859 -l pile-tests.el -f cort-test-run",
+  "method": "Fresh Emacs per run, byte-compiled pile.el, local load paths without Cask. Wall time includes startup and excludes compilation.",
+  "runs": [
+    {
+      "run": 1,
+      "wall_seconds": 3.503847,
+      "exit_code": 0,
+      "passed": 17
+    },
+    {
+      "run": 2,
+      "wall_seconds": 3.737271,
+      "exit_code": 0,
+      "passed": 17
+    },
+    {
+      "run": 3,
+      "wall_seconds": 3.764789,
+      "exit_code": 0,
+      "passed": 17
+    },
+    {
+      "run": 4,
+      "wall_seconds": 3.498302,
+      "exit_code": 0,
+      "passed": 17
+    },
+    {
+      "run": 5,
+      "wall_seconds": 3.599804,
+      "exit_code": 0,
+      "passed": 17
+    },
+    {
+      "run": 6,
+      "wall_seconds": 3.516686,
+      "exit_code": 0,
+      "passed": 17
+    },
+    {
+      "run": 7,
+      "wall_seconds": 3.537107,
+      "exit_code": 0,
+      "passed": 17
+    },
+    {
+      "run": 8,
+      "wall_seconds": 3.454703,
+      "exit_code": 0,
+      "passed": 17
+    },
+    {
+      "run": 9,
+      "wall_seconds": 3.548153,
+      "exit_code": 0,
+      "passed": 17
+    },
+    {
+      "run": 10,
+      "wall_seconds": 3.657069,
+      "exit_code": 0,
+      "passed": 17
+    }
+  ],
+  "median_seconds": 3.54263,
+  "mean_seconds": 3.581773,
+  "min_seconds": 3.454703,
+  "max_seconds": 3.764789,
+  "flaky_tests_observed": []
+}

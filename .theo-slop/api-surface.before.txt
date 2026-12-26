@@ -1,0 +1,16 @@
+pile.el at f736877472fcee5f3ed73e658997c6f29c674a25
+Feature and customization group: pile
+Faces: pile-section-heading, pile-process-ok, pile-process-ng
+Variables: pile-process, pile-root-section (buffer-local), pile-section-mode-map
+Derived mode: (pile-section-mode) from magit-section-mode
+Mode hook: pile-section-mode-hook
+Commands:
+  (pile-buffer &optional nodisplay) -> buffer
+  (pile-rerun)                     g
+  (pile-interrupt)                 k
+  (pile-copy-command)              w
+  (pile-clear-finished)            C-c C-l, returns removal count
+Function:
+  (pile-make-process command) -> promise
+  Success (OUTPUT nil), failure (EVENT OUTPUT nil), invalid/startup failure error data.
+  OUTPUT includes stderr.

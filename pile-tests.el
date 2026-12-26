@@ -33,17 +33,39 @@
   "Run COMMANDS at the same time and return a list of sections.
 Each section is a list of exit code, face of the exit code, and
 list of (OUTPUT-LINE . COLORED)."
+  (pile-tests--run-steps commands nil))
+
+(defun pile-tests--run-steps (commands steps)
+  "Run COMMANDS, feed them STEPS, and return sections as `pile-tests--run'.
+Each step is (INDEX . LINE), which sends LINE to the command at INDEX
+and waits for its output, or (INDEX), which sends EOF and waits for exit.
+Signal an error if a command is still running at the deadline."
   (unwind-protect
-      (let ((deadline (+ (float-time) 10)))
+      (let ((deadline (+ (float-time) 10))
+            (process-connection-type (and (not steps) process-connection-type)))
         (dolist (command commands)
           (pile-make-process command))
         (with-current-buffer "*pile*"
           (let ((sections (oref pile-root-section children)))
-            (while (and (seq-some (lambda (section)
-                                    (string= "run" (pile-tests--code section)))
-                                  sections)
-                        (< (float-time) deadline))
-              (accept-process-output nil 0.05))
+            (dolist (step steps)
+              (let* ((section (nth (car step) sections))
+                     (proc (oref section value))
+                     (count (length (pile-tests--output section))))
+                (if (cdr step)
+                    (process-send-string proc (concat (cdr step) "\n"))
+                  (process-send-eof proc))
+                (pile-tests--wait
+                 (lambda ()
+                   (if (cdr step)
+                       (> (length (pile-tests--output section)) count)
+                     (not (marker-buffer (process-mark proc)))))
+                 deadline)))
+            (pile-tests--wait
+             (lambda ()
+               (not (seq-some (lambda (section)
+                                (string= "run" (pile-tests--code section)))
+                              sections)))
+             deadline)
             (mapcar (lambda (section)
                       (list (pile-tests--code section)
                             (get-text-property (+ (oref section start) 2)
@@ -103,31 +125,36 @@ list of (OUTPUT-LINE . COLORED)."
      (pile-tests--outputs '("echo" "a") '("echo" "b"))
      '(("a") ("b")))
     (:equal
-     (pile-tests--outputs
-      '("sh" "-c" "echo a1; sleep 0.3; echo a2; sleep 0.3; echo a3")
-      '("sh" "-c" "sleep 0.15; echo b1; sleep 0.3; echo b2")
-      '("sh" "-c" "echo c1; sleep 0.2; echo c2; exit 1"))
-     '(("a1" "a2" "a3") ("b1" "b2") ("c1" "c2")))
+     (pile-tests--run-steps
+      '(("cat") ("cat") ("sh" "-c" "cat; exit 1"))
+      '((0 . "a1") (2 . "c1") (1 . "b1") (2 . "c2") (2)
+        (0 . "a2") (1 . "b2") (1) (0 . "a3") (0)))
+     '(("0" pile-process-ok (("a1" . nil) ("a2" . nil) ("a3" . nil)))
+       ("0" pile-process-ok (("b1" . nil) ("b2" . nil)))
+       ("1" pile-process-ng (("c1" . nil) ("c2" . nil)))))
     (:equal
-     (pile-tests--run
-      '("sh" "-c" "printf '\\033[31ma1\\n'; sleep 0.4")
-      '("sh" "-c" "sleep 0.2; echo b1"))
+     (pile-tests--run-steps
+      '(("cat") ("cat"))
+      '((0 . "\e[31ma1") (1 . "b1") (1) (0)))
      '(("0" pile-process-ok (("a1" . t)))
        ("0" pile-process-ok (("b1" . nil)))))
     (:equal
-     (pile-tests--run
-      '("sh" "-c" "printf '\\033[31ma1\\n'; sleep 0.3; printf 'a2\\033[0m\\n'; sleep 0.3; echo a3"))
+     (pile-tests--run-steps
+      '(("cat"))
+      '((0 . "\e[31ma1") (0 . "a2\e[0m") (0 . "a3") (0)))
      '(("0" pile-process-ok (("a1" . t) ("a2" . t) ("a3" . nil)))))
     (:equal
-     (pile-tests--run
-      '("sh" "-c" "printf '\\033[31ma1\\n'; sleep 0.3; printf 'a2\\n'; sleep 0.3; printf '\\033[0ma3\\n'")
-      '("sh" "-c" "sleep 0.15; echo b1; sleep 0.3; echo b2"))
+     (pile-tests--run-steps
+      '(("cat") ("cat"))
+      '((0 . "\e[31ma1") (1 . "b1") (0 . "a2") (1 . "b2") (1)
+        (0 . "\e[0ma3") (0)))
      '(("0" pile-process-ok (("a1" . t) ("a2" . t) ("a3" . nil)))
        ("0" pile-process-ok (("b1" . nil) ("b2" . nil)))))))
 
-(defun pile-tests--wait (predicate)
-  "Wait for PREDICATE or signal a timeout."
-  (let ((deadline (+ (float-time) 10)))
+(defun pile-tests--wait (predicate &optional deadline)
+  "Wait for PREDICATE or signal a timeout at DEADLINE.
+DEADLINE defaults to ten seconds from now."
+  (let ((deadline (or deadline (+ (float-time) 10))))
     (while (and (not (funcall predicate)) (< (float-time) deadline))
       (accept-process-output nil 0.05))
     (unless (funcall predicate)
@@ -206,6 +233,8 @@ list of (OUTPUT-LINE . COLORED)."
               (pile--output-filter first "\e[3")
               (pile--output-filter second "independent\n10%\r")
               (pile--output-filter second "done\b!\r\n")
+              (pile--output-filter second "old\r")
+              (pile--output-filter second "new\n")
               (pile--output-filter first "1mred\n")
               (unless (= (point) (oref first-section start))
                 (error "Output moved the point of a reader"))
@@ -242,7 +271,7 @@ list of (OUTPUT-LINE . COLORED)."
 
 (cort-deftest pile/process-lifecycle
   '((:equal (pile-tests--lifecycle) '(file-missing signal t))
-    (:equal (pile-tests--chunk-boundaries) '(t t nil (("independent" . nil) ("don!" . nil))))
+    (:equal (pile-tests--chunk-boundaries) '(t t nil (("independent" . nil) ("don!" . nil) ("new" . nil))))
     (:equal (pile-tests--promise-output) '(("ok" nil) t ("diagnostic" nil)))))
 
 

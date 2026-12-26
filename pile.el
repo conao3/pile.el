@@ -137,7 +137,11 @@
                   (let ((start (point)))
                     (insert (propertize output 'magit-section section))
                     (set-marker output-end (point))
-                    (comint-carriage-motion start output-end))))
+                    ;; A preceding chunk ending in CR leaves this property.
+                    (when (or (string-match-p "[\b\r]" output)
+                              (get-text-property (1- start)
+                                                 'comint-must-overwrite))
+                      (comint-carriage-motion start output-end)))))
               (dolist (window followers)
                 (set-window-point window output-end)))))))))
 
